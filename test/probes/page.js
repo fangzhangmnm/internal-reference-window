@@ -403,6 +403,72 @@ async function bottomFloor() {
   el.remove();
 }
 
+/** 0.6.1 打码（user 11-17 愿望单；12-01「对视口」「两种模式都可以要，可以配置」）：按窗口短边分块；低清 / 马赛克 / 高斯模糊三种样子；菜单一项一点换一档。 */
+async function lowRes() {
+  const el = mount(), log = [], menu = fakeMenu(el);
+  el.addEventListener("lowreschange", (e) => log.push(e.detail));
+  // 400×400：左半是 2 px 宽的黑白竖条纹（细节），右半上红下蓝
+  const c = document.createElement("canvas"); c.width = 400; c.height = 400;
+  const x = c.getContext("2d");
+  for (let i = 0; i < 400; i += 4) { x.fillStyle = "#000"; x.fillRect(i, 0, 2, 400); x.fillStyle = "#fff"; x.fillRect(i + 2, 0, 2, 400); }
+  const stripes = await new Promise((r) => c.toBlob(r, "image/png"));
+  x.fillStyle = "#f00"; x.fillRect(0, 0, 400, 200); x.fillStyle = "#00f"; x.fillRect(0, 200, 400, 200);
+  const halves = await new Promise((r) => c.toBlob(r, "image/png"));
+  el.deck.add({ kind: "image", name: "条纹", bytes: stripes });
+  await until(() => center(el) !== "0,0,0,0");
+  el.oneToOne(); await frame();
+  const lum = () => Number(center(el).split(",")[0]);
+  const crisp0 = lum();
+  add("lowRes:关着时 1:1 看条纹 = 黑或白", crisp0 < 30 || crisp0 > 225, center(el));
+  const labels = () => menu.items().filter((i) => i.id.startsWith("lowres")).map((i) => i.label).join(" | ");
+  const seen = [labels()], deckChanges = [];
+  const offDeck = el.deck.onChange((w) => deckChanges.push(w));
+  for (let k = 0; k < 3; k++) { menu.pick("lowres"); await frame(); seen.push(labels()); }
+  add("lowRes:菜单一项，点一下换下一档 64P → 32P → 16P；开着才列「样子」", seen[0] === "Obscure: off" && seen[1] === "Obscure: 64P | Look: low-res" && seen[3].startsWith("Obscure: 16P"), seen.join(" / "));
+  const g = lum();
+  add("lowRes:打着码时条纹糊成灰", g > 70 && g < 190, center(el));
+  offDeck();
+  add("lowRes:人在菜单里换 = 发 lowreschange，牌组一声不响（不是改）", log.length === 3 && log[2].lowRes === 16 && log[2].mode === "smooth" && deckChanges.length === 0, JSON.stringify(log) + " 牌组通知 " + JSON.stringify(deckChanges));
+  // 按窗口算：图平移了，块的格子不跟着走（取一块里两个点：平移前后都同色 = 块固定在窗上）
+  menu.pick("lowres"); await frame();
+  add("lowRes:最后一档之后回到关，画面恢复", el.lowRes === 0 && lum() === crisp0 && labels() === "Obscure: off", `${el.lowRes} ${center(el)}`);
+  // 模糊 vs 马赛克：红蓝交界那一列，从上往下数不同的颜色有几种
+  el.deck.add({ kind: "image", name: "两半", bytes: halves });
+  await until(() => center(el).split(",")[0] !== String(crisp0) || center(el).split(",")[2] !== String(crisp0));
+  el.oneToOne(); await frame();
+  const cv = el.shadowRoot.querySelector("canvas");
+  const column = () => {
+    const dpr = window.devicePixelRatio || 1;
+    const d = cv.getContext("2d").getImageData(cv.width >> 1, (cv.height >> 1) - Math.round(60 * dpr), 1, Math.round(120 * dpr)).data;
+    const set = new Set(); for (let i = 0; i < d.length; i += 4) set.add(`${d[i] >> 3},${d[i + 2] >> 3}`);
+    return set.size;
+  };
+  const sharp = column();
+  el.lowRes = 16; await frame();
+  const smooth = column();
+  el.lowResMode = "blocky"; await frame();
+  const blocky = column();
+  add("lowRes:低清 = 交界处是一段渐变；马赛克 = 只有几种整块的颜色", sharp <= 3 && smooth >= 8 && blocky <= 4, `原样 ${sharp} 种，低清 ${smooth} 种，马赛克 ${blocky} 种`);
+  // 马赛克的块按窗口算：块的边长 = 窗口短边 / 档位，平移时块在原地（同一块里两点永远同色）
+  // 取中间那一列、中心所在那一行块的上下两头；红蓝交界平移着穿过这一行块，两头也该一直同色
+  const th = Math.max(1, Math.round(cv.height * 16 / Math.min(cv.width, cv.height))), bh = cv.height / th, j = Math.floor((cv.height >> 1) / bh);
+  const y0 = Math.ceil(j * bh) + 1, y1 = Math.floor((j + 1) * bh) - 2;
+  const at = (y) => { const d = cv.getContext("2d").getImageData(cv.width >> 1, y, 1, 1).data; return `${d[0]},${d[2]}`; };
+  const pairs = [];
+  for (const dy of [-6, -3, 0, 3, 6]) { const v = el.viewport; el.viewport = { ...v, ty: v.ty + dy }; await frame(); pairs.push(`${at(y0)}=${at(y1)}`); }
+  const pairsOk = pairs.every((p) => p.split("=")[0] === p.split("=")[1]) && new Set(pairs).size > 1;
+  add("lowRes:马赛克的块固定在窗上——红蓝交界平移着穿过一块，块的两头照样同色（块整体变色，不被切开）", pairsOk, pairs.join(" "));
+  el.lowResMode = "gaussian"; await frame();
+  add("lowRes:高斯模糊 = 画布上一个 CSS blur 滤镜；关掉就拿掉", /^blur\(/.test(cv.style.filter), cv.style.filter);
+  add("lowRes:程序性 set 不发事件", log.length === 4, log.length);
+  el.lowRes = 0; await frame();
+  add("lowRes:关掉 = 滤镜拿掉", cv.style.filter === "", cv.style.filter);
+  el.lowRes = 16;
+  el.deck.add({ kind: "text", name: "字", bytes: new Blob(["hello"], { type: "text/plain" }) }); await frame();
+  add("lowRes:文字卡的菜单里没有打码", !menu.items().some((i) => i.id.startsWith("lowres")));
+  el.remove();
+}
+
 try {
   await customElements.whenDefined("wp-reference-window");
   await deckDriven();
@@ -411,6 +477,7 @@ try {
   await liveGeneral();
   await reorderAndJump();
   await editGate();
+  await lowRes();
   await textCards();
   await linkedCards();
   await bottomFloor();

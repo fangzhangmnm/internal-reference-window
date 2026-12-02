@@ -48,3 +48,9 @@
   - **宿主要做的**（各自会话收）：① 内联 `skip-prev` / `skip-next`；② `labels` 加 `prevFrame` / `nextFrame`；③ 读清单后看 `decoded.verdict === "newer-minor"` 提示一次；④ 导入漏斗的 `kinds` 若是自己传的，加 `"video"`；不想音频默认只放内存的传 `defaultRam: { audio: false }`；⑤ 真机（iPad Edge）验视频逐帧一次。
   - **不做**：多个参考窗同屏（user 10-21「不要」）。
 - **0.6.0（2026-11-08；user「参考窗那里也加一个让不让改的口，可以加一个小版本」）：`canEdit` 端口**。宿主设 `el.canEdit = () => boolean`；人在窗里挪卡、删卡、从 ＋ 菜单加一张宿主画面的卡之前问它，false = 这一下不做并发 `editrefused`（宿主拿去提示）；端口自己抛了按不让算。**翻页、跳转、缩放平移、播放不问**（那是看）。宿主自己调的 `addImage` / `addText` / `deck.add` 不问（宿主调之前自己把关）。null = 0.5 行为。起因 = 家族「源文件原则上只读」：牌组跟着文档保存，文档锁着时不该在窗里改。探针 `editGate()` 5 条。宿主要做的：设 `canEdit`、听 `editrefused`。added by Claude Fable 5.1 2026-11-08
+- **0.6.1（2026-12-01，Claude Opus 5.5；家族周账 F-288 = user 11-17 愿望单）：打码**。起因（user 11-17）：网卡时 YouTube 只给了 144P，海战视频里的现代护卫舰反而看清了是一个个盒子怎么搭的；平时细节太多看着头疼；画画也要，所以做在共享的参考窗库里。12-01 user 定：「应该是对视口而不是对图片，然后两种模式都可以要，可以配置」。
+  - ＋ 菜单两项（只对图片 / 视频 / 宿主画面的卡列）：「打码: 关 / 64P / 32P / 16P」每点一下换下一档；开着时多一项「样子: 低清 / 马赛克 / 模糊」每点一下换下一种。点了菜单不关，可以连点着比。档位 = **窗口画面短边分成多少块**（按窗口算，块固定在窗上，平移时图在块底下走）。
+  - 样子：`smooth` 低清 = 整块画面逐级减半压到那么小、再平滑放大（144P 视频的样子，缺省）；`blocky` 马赛克 = 同样压小、按格子放大；`gaussian` 模糊 = 画布元素上的 CSS `blur()`，半径 = 块边长的一半（CSS 滤镜 WebKit 也支持）。
+  - 属性 `el.lowRes`（0 = 关）/ `el.lowResMode`（程序性 set 不发事件）；人在菜单里换发 `lowreschange {lowRes, mode}`。整窗一个状态、不进清单、不标脏、`canEdit` 不问（那是看）。导出 `REF_LOW_RES_LEVELS` / `REF_LOW_RES_MODES` / `RefLowResMode`；labels 加 `lowRes` / `lowResOff` / `lowResMode` / `lowResSmooth` / `lowResBlocky` / `lowResGaussian`（不给 = 英文默认 Obscure / off / Look / low-res / mosaic / blur）。
+  - 已知：模糊那种连画布边缘一起糊，窗四周有一圈几像素的软边；长按吸色在低清 / 马赛克下吸到的是糊过的颜色，在模糊下吸到的是没糊的。探针 `lowRes()` 11 条（共 141）。
+  - 宿主要做的（各自会话收）：labels 给中文；想记住打码状态就听 `lowreschange` 存起来、开窗时设回去（不存 = 每次开窗是关的）。

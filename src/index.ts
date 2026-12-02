@@ -6,6 +6,8 @@ export {
   WpReferenceWindow,
   WP_REFERENCE_WINDOW_TAG,
   REF_ICON_IDS,
+  REF_LOW_RES_LEVELS,
+  REF_LOW_RES_MODES,
 } from "./reference-window.ts";
 export type {
   RefViewport,
@@ -23,6 +25,7 @@ export type {
   RefMenuOpts,
   RefMenuHandle,
   RefMenuPort,
+  RefLowResMode,
 } from "./reference-window.ts";
 
 // 牌组的类型在包根也给一份（用 el.deck 的宿主不必再多写一行 import）；值（createDeck / 编解码）走 "./deck" 入口。

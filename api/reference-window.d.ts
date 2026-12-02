@@ -152,6 +152,10 @@ export declare const REF_ICON_IDS: {
     readonly nextFrame: "skip-next";
 };
 
+export declare const REF_LOW_RES_LEVELS: readonly number[];
+
+export declare const REF_LOW_RES_MODES: readonly RefLowResMode[];
+
 export declare type RefBitmapSource = (ImageBitmap | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas) & {
     close?: () => void;
 };
@@ -248,6 +252,14 @@ export declare interface RefLabels {
     /** 0.5.0 视频卡：上一帧 / 下一帧钮的提示。 */
     prevFrame?: string;
     nextFrame?: string;
+    /** 0.6.1 打码：＋ 菜单「打码」那一项的名字（后面库自己接「: 32P」或「: <lowResOff>」）、关着时写什么；
+     *  「样子」那一项的名字（后面接三种样子之一的名字：低清 / 马赛克 / 模糊）。 */
+    lowRes?: string;
+    lowResOff?: string;
+    lowResMode?: string;
+    lowResSmooth?: string;
+    lowResBlocky?: string;
+    lowResGaussian?: string;
 }
 
 /** 链接卡的内容端口：宿主按 target 给字节（图片 / 文字…）。null = 现在给不出来（页被删了、还没加载）。 */
@@ -277,6 +289,9 @@ export declare interface RefLiveWant {
     width: number;
     height: number;
 }
+
+/** 打码的样子（user 12-01「两种模式都可以要，可以配置」）：smooth = 压小再平滑放大（低清视频的样子，缺省）；blocky = 压小再按格子放大（马赛克）；gaussian = 高斯模糊（半径按同一档位的块大小算）。 */
+export declare type RefLowResMode = "smooth" | "blocky" | "gaussian";
 
 export declare interface RefMenuHandle {
     close(): void;
@@ -368,6 +383,10 @@ export declare class WpReferenceWindow extends HTMLElement {
     private _audioOf;
     private _audioUrl;
     private _rate;
+    private _lowRes;
+    private _lowResMode;
+    private _lrA;
+    private _lrB;
     /** 0.5.0 视频卡：一个窗一个 <video>（藏在 shadow 里，画面由 canvas 画）。 */
     private _videoLayer;
     private _vPlay;
@@ -431,6 +450,15 @@ export declare class WpReferenceWindow extends HTMLElement {
     get minimized(): boolean;
     set minimized(v: boolean);
     private _restoreSize;
+    /** 0.6.1 打码：窗口画面的短边分成多少块（0 = 关；菜单里轮的档位见 REF_LOW_RES_LEVELS）。按窗口算：块固定在窗上，平移缩放时图在块底下走。
+     *  整个窗一个状态，翻到哪张卡都照这个画；只管眼前怎么看，不改卡、不标脏、不进清单（那是看，不是改；canEdit 不问）。
+     *  程序性 set 不发事件；人在菜单里换了发 `lowreschange {lowRes, mode}`，宿主想记住就记。文字卡、音频卡不受影响。 */
+    get lowRes(): number;
+    set lowRes(v: number);
+    /** 0.6.1 打码的样子（见 RefLowResMode）。程序性 set 不发事件。
+     *  长按吸色：低清 / 马赛克吸的是眼前糊过的颜色；高斯模糊是加在画布上的 CSS 滤镜，吸到的是没糊的颜色。 */
+    get lowResMode(): RefLowResMode;
+    set lowResMode(v: RefLowResMode);
     attributeChangedCallback(name: string, oldV: string | null, newV: string | null): void;
     close(): void;
     /** 0.4.0 导入漏斗（deck/import.ts）：嗅种类 → 够大就问宿主（ask）→ 原样 / 压（宿主注入的 transcoder）/ 只放内存 / 不要 → 进牌组；加进去了就开窗。
@@ -544,6 +572,7 @@ export declare class WpReferenceWindow extends HTMLElement {
     private _bind;
     private _ramMissingText;
     private _menuItems;
+    private _lowResMenuItems;
     private _audioMenuItems;
     private _liveMenuId;
     private _liveMenuTargets;
@@ -572,6 +601,9 @@ export declare class WpReferenceWindow extends HTMLElement {
     private _takeLiveFrame;
     private _recomposeLive;
     private _render;
+    /** 0.6.1 打码：画完之后整块画面再过一道（按窗口算）。低清 / 马赛克 = 压到「短边 = 档位」那么小再放大回来；
+     *  逐级减半到不足两倍再一步到位（一步从几百像素压到十几像素会走样出噪点）。高斯模糊 = 画布元素上的 CSS 滤镜（WebKit 也支持；canvas 2D 的 filter WebKit 不一定有）。 */
+    private _lowResPass;
     private _updateEmptyHint;
     /** 视口护栏：尺寸不超视口预算、位置不落屏外（拖已自钳；这里兜 restore/open/浏览器窗口 resize/
      *  native CSS resize 四条路）。返回是否有修正。 */

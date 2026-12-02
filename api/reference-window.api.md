@@ -168,6 +168,12 @@ export const REF_ICON_IDS: {
 };
 
 // @public (undocumented)
+export const REF_LOW_RES_LEVELS: readonly number[];
+
+// @public (undocumented)
+export const REF_LOW_RES_MODES: readonly RefLowResMode[];
+
+// @public (undocumented)
 export type RefBitmapSource = (ImageBitmap | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas) & {
     close?: () => void;
 };
@@ -258,6 +264,17 @@ export interface RefLabels {
     load?: string;
     // (undocumented)
     loop?: string;
+    lowRes?: string;
+    // (undocumented)
+    lowResBlocky?: string;
+    // (undocumented)
+    lowResGaussian?: string;
+    // (undocumented)
+    lowResMode?: string;
+    // (undocumented)
+    lowResOff?: string;
+    // (undocumented)
+    lowResSmooth?: string;
     // (undocumented)
     menu?: string;
     minimize?: string;
@@ -323,6 +340,9 @@ export interface RefLiveWant {
     // (undocumented)
     width: number;
 }
+
+// @public
+export type RefLowResMode = "smooth" | "blocky" | "gaussian";
 
 // @public (undocumented)
 export interface RefMenuHandle {
@@ -463,6 +483,10 @@ export class WpReferenceWindow extends HTMLElement {
     // (undocumented)
     liveProvider: RefLiveProvider | null;
     liveTargets: (() => RefLiveTarget[]) | null;
+    get lowRes(): number;
+    set lowRes(v: number);
+    get lowResMode(): RefLowResMode;
+    set lowResMode(v: RefLowResMode);
     // (undocumented)
     markLiveDirty(target?: string | null): void;
     // (undocumented)

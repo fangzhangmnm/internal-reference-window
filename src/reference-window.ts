@@ -83,6 +83,10 @@ export interface RefLabels {
   minimize?: string; restore?: string;
   /** 0.5.0 视频卡：上一帧 / 下一帧钮的提示。 */
   prevFrame?: string; nextFrame?: string;
+  /** 0.6.1 打码：＋ 菜单「打码」那一项的名字（后面库自己接「: 32P」或「: <lowResOff>」）、关着时写什么；
+   *  「样子」那一项的名字（后面接三种样子之一的名字：低清 / 马赛克 / 模糊）。 */
+  lowRes?: string; lowResOff?: string; lowResMode?: string;
+  lowResSmooth?: string; lowResBlocky?: string; lowResGaussian?: string;
 }
 /** 卡上写的大小（「3.2 MB」）。 */
 function fmtBytes(n: number): string { return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`; }
@@ -119,6 +123,13 @@ const CLAMP_MIN_LEFT = 96, CLAMP_MIN_TOP = 96;   // v268b：旧持久化位置�
 const DRAG_TOP_FLOOR = 60;                    // 拖窗 top 地板=出血区（v0.4.11，同 layers-panel）
 const MIN_EDGE = 96;                          // 丝薄：最小边（user 0830「最小宽度也需要能非常小」）
 const TEXT_SCALE_MIN = 0.5, TEXT_SCALE_MAX = 4;   // 文字卡字号倍率界限（基准 13px）
+// 0.6.1 打码（user 11-17：网卡时 YouTube 给了 144P，反而看清了护卫舰是一个个盒子怎么搭的）。
+//   档位 = 窗口画面的短边分成多少块（按窗口算，不按图：user 12-01「应该是对视口而不是对图片」）。窗只有两三百像素高，所以档位比 144 低。
+//   ＋ 菜单那一项每点一下换下一档，最后一档之后回到关。
+export const REF_LOW_RES_LEVELS: readonly number[] = [64, 32, 16];
+/** 打码的样子（user 12-01「两种模式都可以要，可以配置」）：smooth = 压小再平滑放大（低清视频的样子，缺省）；blocky = 压小再按格子放大（马赛克）；gaussian = 高斯模糊（半径按同一档位的块大小算）。 */
+export type RefLowResMode = "smooth" | "blocky" | "gaussian";
+export const REF_LOW_RES_MODES: readonly RefLowResMode[] = ["smooth", "blocky", "gaussian"];
 
 interface PanelDragState { id: number; sx: number; sy: number; ol: number; ot: number; moved: boolean; }
 interface ResizeDragState { id: number; sx: number; sy: number; w0: number; h0: number; l0: number; t0: number }
@@ -389,6 +400,11 @@ export class WpReferenceWindow extends HTMLElement {
   /** 0.4.0 音频卡：一个窗一个 <audio>，记着正在放哪张卡。翻到别的卡 / 关窗都不停（user「关窗的时候音乐不停」、2026-10-09「1. 不停」）。 */
   private _audio: HTMLAudioElement | null = null; private _audioOf: string | null = null; private _audioUrl: string | null = null;
   private _rate = 1;
+  private _lowRes = 0;
+  private _lowResMode: RefLowResMode = "smooth";
+  // 打码的工作画布：两块轮流做逐级减半（一步压太狠浏览器多半只取样不平均，会走样出噪点；低清视频是好好滤过的）。
+  private _lrA: HTMLCanvasElement | null = null;
+  private _lrB: HTMLCanvasElement | null = null;
   /** 0.5.0 视频卡：一个窗一个 <video>（藏在 shadow 里，画面由 canvas 画）。 */
   private _videoLayer: HTMLElement; private _vPlay: HTMLButtonElement; private _vPrev: HTMLButtonElement; private _vNext: HTMLButtonElement; private _vSeek: HTMLInputElement; private _vTime: HTMLElement;
   private _video: HTMLVideoElement | null = null; private _videoOf: string | null = null; private _videoUrl: string | null = null;
@@ -511,6 +527,23 @@ export class WpReferenceWindow extends HTMLElement {
     if (v) this._menu?.close(); else this._afterRestore();
   }
   private _restoreSize: { w: number; h: number } | null = null;
+  /** 0.6.1 打码：窗口画面的短边分成多少块（0 = 关；菜单里轮的档位见 REF_LOW_RES_LEVELS）。按窗口算：块固定在窗上，平移缩放时图在块底下走。
+   *  整个窗一个状态，翻到哪张卡都照这个画；只管眼前怎么看，不改卡、不标脏、不进清单（那是看，不是改；canEdit 不问）。
+   *  程序性 set 不发事件；人在菜单里换了发 `lowreschange {lowRes, mode}`，宿主想记住就记。文字卡、音频卡不受影响。 */
+  get lowRes(): number { return this._lowRes; }
+  set lowRes(v: number) {
+    const n = Number.isFinite(v) && v > 0 ? Math.max(1, Math.round(v)) : 0;
+    if (n === this._lowRes) return;
+    this._lowRes = n; this._menu?.refresh(); this._invalidate();
+  }
+  /** 0.6.1 打码的样子（见 RefLowResMode）。程序性 set 不发事件。
+   *  长按吸色：低清 / 马赛克吸的是眼前糊过的颜色；高斯模糊是加在画布上的 CSS 滤镜，吸到的是没糊的颜色。 */
+  get lowResMode(): RefLowResMode { return this._lowResMode; }
+  set lowResMode(v: RefLowResMode) {
+    const m = REF_LOW_RES_MODES.includes(v) ? v : "smooth";
+    if (m === this._lowResMode) return;
+    this._lowResMode = m; this._menu?.refresh(); this._invalidate();
+  }
   attributeChangedCallback(name: string, oldV: string | null, newV: string | null) {
     if (name === "no-cloud") {
       this._menu?.refresh();   // 云盘项显隐由 items() 现算
@@ -1362,6 +1395,8 @@ export class WpReferenceWindow extends HTMLElement {
       // 宿主出画面的卡：宿主没给 provider 就不列（写作 app 没有画布可镜像）；多台相机的宿主经 liveTargets 列多项
       ...this._liveMenuItems(),
       { id: "onetoone", label: l.oneToOne ?? "1:1",      icon: REF_ICON_IDS.oneToOne, hidden: this._deck.current?.kind === "audio" },
+      // 0.6.1 打码（user 11-17 愿望单 F-288）：只对画在画布上的卡（图片 / 视频 / 宿主画面）有意义。点一下换下一档，菜单不关，可以连点着比。
+      ...(cur && (cur.kind === "image" || cur.kind === "video" || cur.kind === "live") ? this._lowResMenuItems() : []),
       // 0.4.0 音频卡（0.5.0 视频卡同）：循环（ROUND 的设想：放在 ＋ 菜单）；速度只在宿主给了档位时列（user 2026-10-09「默认不开，moonsinger开」）。点了不关，可以连点
       ...(cur?.kind === "audio" || cur?.kind === "video" ? this._audioMenuItems() : []),
       // 只放内存（user 2026-10-09「然后能不能加RAM only，就是不落盘，每次重新上传」）：有自己字节的卡才有（链接卡 / 宿主画面 / 读回来的空位没有）
@@ -1378,6 +1413,14 @@ export class WpReferenceWindow extends HTMLElement {
       { id: "delete",   label: this._delArmed ? (l.delConfirm ?? l.del ?? "Delete") : (l.del ?? "Delete"),
         icon: REF_ICON_IDS.trash, danger: this._delArmed, hidden: this._deck.size === 0, separatorBefore: true },
       // 「关闭」2026-09-11 从菜单提出成窗右上角 × 钮（user「不然找不到」）
+    ];
+  }
+  private _lowResMenuItems(): RefMenuItem[] {
+    const l = this._labels, on = this._lowRes > 0;
+    const modeName = { smooth: l.lowResSmooth ?? "low-res", blocky: l.lowResBlocky ?? "mosaic", gaussian: l.lowResGaussian ?? "blur" }[this._lowResMode];
+    return [
+      { id: "lowres", label: `${l.lowRes ?? "Obscure"}: ${on ? this._lowRes + "P" : (l.lowResOff ?? "off")}`, ...(on ? { icon: REF_ICON_IDS.current } : {}), separatorBefore: true },
+      { id: "lowresmode", label: `${l.lowResMode ?? "Look"}: ${modeName}`, hidden: !on },
     ];
   }
   private _audioMenuItems(): RefMenuItem[] {
@@ -1448,6 +1491,14 @@ export class WpReferenceWindow extends HTMLElement {
           const media = this._audioOf === cur.id ? this._audio : this._videoOf === cur.id ? this._video : null;
           this._deck.setPlay(cur.id, { t: media ? media.currentTime : (cur.play?.t ?? 0), loop, ...(cur.play?.fps ? { fps: cur.play.fps } : {}) });
           this._updateAudioLayer(); this._updateVideoLayer(); return "keep";
+        }
+        if (id === "lowres" || id === "lowresmode") {
+          if (id === "lowres") {
+            const i = REF_LOW_RES_LEVELS.indexOf(this._lowRes);
+            this.lowRes = i < 0 ? (this._lowRes > 0 ? 0 : REF_LOW_RES_LEVELS[0]!) : (REF_LOW_RES_LEVELS[i + 1] ?? 0);
+          } else this.lowResMode = REF_LOW_RES_MODES[(REF_LOW_RES_MODES.indexOf(this._lowResMode) + 1) % REF_LOW_RES_MODES.length]!;
+          this._emit("lowreschange", { lowRes: this._lowRes, mode: this._lowResMode });
+          return "keep";
         }
         if (id === "ram") {
           const cur = this._deck.current; if (cur) this._deck.setRam(cur.id, !cur.ram);
@@ -1707,6 +1758,10 @@ export class WpReferenceWindow extends HTMLElement {
       source = v && this._videoOf === cur.id && v.readyState >= 2 && v.videoWidth > 0 ? v : null;   // HAVE_CURRENT_DATA：手上有一帧才画
     } else if (cur) source = this._bitmaps.get(cur.id) ?? null;
     if (!source) return;
+    // 宿主出的帧可能比这张卡「本来的大小」小（按提示出了小尺寸）→ 拉伸到本来的大小画；图片卡两者相等；视频按画面像素（videoWidth，不是元素的 width）。
+    const size = cur?.kind === "live" && this._liveSize ? this._liveSize
+      : source instanceof HTMLVideoElement ? { w: source.videoWidth, h: source.videoHeight }
+      : { w: source.width, h: source.height };
     // 底不 canvas 自画：clearRect 透底，:host 的 void+点阵 CSS 从图外与图的透明部分透出（对齐 editor）。
     // 放大 nearest（0830 像素画 friendly）：scale≥2 关平滑走硬像素；缩小保持平滑防摩尔纹。
     const nearest = this._vp.scale >= NEAREST_MIN_SCALE;
@@ -1720,11 +1775,35 @@ export class WpReferenceWindow extends HTMLElement {
       -v.scale * s * dpr, v.scale * c * dpr,
       v.tx * dpr, v.ty * dpr,
     );
-    // 宿主出的帧可能比这张卡「本来的大小」小（按提示出了小尺寸）→ 拉伸到本来的大小画；图片卡两者相等；视频按画面像素（videoWidth，不是元素的 width）。
-    const size = cur?.kind === "live" && this._liveSize ? this._liveSize
-      : source instanceof HTMLVideoElement ? { w: source.videoWidth, h: source.videoHeight }
-      : { w: source.width, h: source.height };
     ctx.drawImage(source as CanvasImageSource, -size.w / 2, -size.h / 2, size.w, size.h);
+    this._lowResPass();
+  }
+  /** 0.6.1 打码：画完之后整块画面再过一道（按窗口算）。低清 / 马赛克 = 压到「短边 = 档位」那么小再放大回来；
+   *  逐级减半到不足两倍再一步到位（一步从几百像素压到十几像素会走样出噪点）。高斯模糊 = 画布元素上的 CSS 滤镜（WebKit 也支持；canvas 2D 的 filter WebKit 不一定有）。 */
+  private _lowResPass() {
+    const cv = this._canvas, W = cv.width, H = cv.height, level = this._lowRes;
+    const gaussian = level > 0 && this._lowResMode === "gaussian";
+    const blur = gaussian ? `blur(${(Math.min(this.clientWidth, this.clientHeight) / level / 2).toFixed(1)}px)` : "";
+    if (cv.style.filter !== blur) cv.style.filter = blur;
+    if (!level || gaussian || !(W > 0 && H > 0) || Math.min(W, H) <= level) return;
+    const k = level / Math.min(W, H);
+    const tw = Math.max(1, Math.round(W * k)), th = Math.max(1, Math.round(H * k));
+    let from: CanvasImageSource = cv, cw = W, ch = H, flip = false;
+    do {
+      const c = flip ? (this._lrB ??= document.createElement("canvas")) : (this._lrA ??= document.createElement("canvas"));
+      flip = !flip;
+      const w = cw > tw * 2 ? Math.ceil(cw / 2) : tw, h = ch > th * 2 ? Math.ceil(ch / 2) : th;
+      c.width = w; c.height = h;   // 设宽高 = 清空
+      const x = c.getContext("2d")!; x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high";
+      x.drawImage(from, 0, 0, cw, ch, 0, 0, w, h);
+      from = c; cw = w; ch = h;
+    } while (cw > tw || ch > th);
+    const ctx = this._cctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = this._lowResMode !== "blocky";
+    if (ctx.imageSmoothingEnabled) ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(from, 0, 0, cw, ch, 0, 0, W, H);
   }
 
   private _updateEmptyHint() {
